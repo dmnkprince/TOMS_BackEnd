@@ -2,7 +2,75 @@ import ExcelJS from 'exceljs';
 import { ROLES } from '../constants/roles.js';
 import { turso } from '../config/db.js';
 
+async function fetchExportIncidents(query = {}) {
+  const { startDate, endDate, start_date, end_date } = query;
+  const fromDate = (startDate || start_date || '').trim();
+  const toDate = (endDate || end_date || '').trim();
+
+  const conditions = [];
+  const args = [];
+
+  if (fromDate) {
+    conditions.push('DATE(i.incident_date) >= DATE(?)');
+    args.push(fromDate);
+  }
+  if (toDate) {
+    conditions.push('DATE(i.incident_date) <= DATE(?)');
+    args.push(toDate);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const result = await turso.execute({
+    sql: `
+      SELECT 
+        i.plate_number,
+        i.body_number,
+        i.vehicle_type,
+        i.vehicle_make,
+        i.vehicle_model,
+        i.vehicle_color,
+        i.incident_date,
+        i.manual_location,
+        i.video_file_name,
+        i.remarks,
+        GROUP_CONCAT(ot.title, ', ') AS offence_titles,
+        GROUP_CONCAT(io.notes, ', ') AS offence_notes
+      FROM incidents i
+      LEFT JOIN incident_offences io ON i.id = io.incident_id
+      LEFT JOIN offence_types ot ON io.offence_type_id = ot.id
+      ${whereClause}
+      GROUP BY i.id
+      ORDER BY i.incident_date DESC
+    `,
+    args,
+  });
+
+  return result.rows;
+}
+
 export const exportController = {
+  // Admin or Supervisor: Preview traffic incident reports as JSON
+  async previewIncidents(req, res, next) {
+    try {
+      const userRole = req.user?.role;
+      if (!userRole || ![ROLES.ADMIN, ROLES.SUPERVISOR].includes(userRole)) {
+        const err = new Error('Access denied: only admins or supervisors may preview export reports.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      const incidents = await fetchExportIncidents(req.query);
+      res.json({
+        success: true,
+        total: incidents.length,
+        data: incidents,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   // Admin or Supervisor: Export traffic incident reports as Excel
   async exportIncidents(req, res, next) {
     try {
@@ -13,51 +81,7 @@ export const exportController = {
         throw err;
       }
 
-      const { startDate, endDate, start_date, end_date } = req.query;
-      const fromDate = (startDate || start_date || '').trim();
-      const toDate = (endDate || end_date || '').trim();
-
-      const conditions = [];
-      const args = [];
-
-      if (fromDate) {
-        conditions.push('DATE(i.incident_date) >= DATE(?)');
-        args.push(fromDate);
-      }
-      if (toDate) {
-        conditions.push('DATE(i.incident_date) <= DATE(?)');
-        args.push(toDate);
-      }
-
-      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-      // Query incidents from Turso (SQLite) with offence info
-      const result = await turso.execute({
-        sql: `
-          SELECT 
-            i.plate_number,
-            i.body_number,
-            i.vehicle_type,
-            i.vehicle_make,
-            i.vehicle_model,
-            i.vehicle_color,
-            i.incident_date,
-            i.manual_location,
-            i.video_file_name,
-            i.remarks,
-            GROUP_CONCAT(ot.title, ', ') AS offence_titles,
-            GROUP_CONCAT(io.notes, ', ') AS offence_notes
-          FROM incidents i
-          LEFT JOIN incident_offences io ON i.id = io.incident_id
-          LEFT JOIN offence_types ot ON io.offence_type_id = ot.id
-          ${whereClause}
-          GROUP BY i.id
-          ORDER BY i.incident_date DESC
-        `,
-        args,
-      });
-
-      const incidents = result.rows;
+      const incidents = await fetchExportIncidents(req.query);
 
       // Create workbook and worksheet
       const workbook = new ExcelJS.Workbook();

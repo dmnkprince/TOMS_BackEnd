@@ -79,6 +79,14 @@ router.post(
   authController.rejectPasswordRequest
 );
 
+// Admin & Supervisor: Preview incident reports before Excel export
+router.get(
+  '/export/incidents/preview',
+  authenticate,
+  authorize([ROLES.ADMIN, ROLES.SUPERVISOR]),
+  exportController.previewIncidents
+);
+
 // Admin & Supervisor: Export incident reports as Excel
 router.get(
   '/export/incidents',

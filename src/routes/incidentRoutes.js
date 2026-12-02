@@ -12,11 +12,11 @@ import { ROLES } from '../constants/roles.js';
 
 const router = Router();
 
-// Agents, Field Agents, Supervisors, Admins: Register new incident (atomically records offences)
+// Agents, Field Agents, Supervisors: Register new incident (atomically records offences)
 router.post(
   '/',
   authenticate,
-  authorize([ROLES.AGENT, ROLES.FIELD_AGENT, ROLES.SUPERVISOR, ROLES.ADMIN]),
+  authorize([ROLES.AGENT, ROLES.FIELD_AGENT, ROLES.SUPERVISOR]),
   validate(registerIncidentSchema),
   incidentController.registerIncident
 );
