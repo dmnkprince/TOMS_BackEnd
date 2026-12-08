@@ -48,7 +48,28 @@ async function ensureImpoundTables() {
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  const alterStatements = [
+    'ALTER TABLE vehicle_seizures ADD COLUMN plate_number TEXT',
+    'ALTER TABLE vehicle_seizures ADD COLUMN mot_number TEXT',
+    'ALTER TABLE vehicle_releases ADD COLUMN plate_number TEXT',
+    'ALTER TABLE vehicle_releases ADD COLUMN mot_number TEXT',
+    'ALTER TABLE vehicle_releases ADD COLUMN amount_cited REAL DEFAULT 0',
+    "ALTER TABLE vehicle_releases ADD COLUMN citation_status TEXT DEFAULT 'Paid / Cleared'",
+  ];
+  for (const sql of alterStatements) {
+    try {
+      await turso.execute(sql);
+    } catch {
+      // Column already exists
+    }
+  }
   tablesInitialized = true;
+}
+
+function isFutureDate(dateStr) {
+  if (!dateStr) return false;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  return String(dateStr).slice(0, 10) > todayStr;
 }
 
 export const impoundController = {
@@ -96,12 +117,14 @@ export const impoundController = {
         sql: `
           SELECT *
           FROM vehicle_seizures
-          WHERE REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') IN (?, ?)
+          WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') IN (?, ?)
+             OR REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') IN (?, ?)
+             OR REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') IN (?, ?)
              OR REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?
           ORDER BY created_at DESC
           LIMIT 1
         `,
-        args: [rawQuery, extractedId, rawQuery],
+        args: [rawQuery, extractedId, rawQuery, extractedId, rawQuery, extractedId, rawQuery],
       });
 
       return sendResponse(res, 200, 'Lookup complete', {
@@ -118,6 +141,8 @@ export const impoundController = {
       await ensureImpoundTables();
       const {
         incident_reference_number,
+        plate_number,
+        mot_number,
         plate_or_mot_number,
         offence_type,
         vehicle_type,
@@ -131,28 +156,40 @@ export const impoundController = {
         department,
       } = req.body;
 
-      if (!plate_or_mot_number || !driver_name || !date_arrested || !department) {
+      const cleanPlate = (plate_number || '').trim().toUpperCase();
+      const cleanMot = (mot_number || '').trim().toUpperCase();
+      const combinedPlateOrMot =
+        (plate_or_mot_number || '').trim().toUpperCase() ||
+        [cleanPlate, cleanMot].filter(Boolean).join(' / ');
+
+      if (!combinedPlateOrMot || !driver_name || !date_arrested || !department) {
         return sendError(
           res,
           400,
-          'Plate/MOT number, driver name, date arrested, and department are required.'
+          'Plate or MOT number, driver name, date arrested, and department are required.'
         );
+      }
+
+      if (isFutureDate(date_arrested)) {
+        return sendError(res, 400, 'Date arrested cannot be in the future.');
       }
 
       const id = `sz-${crypto.randomUUID()}`;
       await turso.execute({
         sql: `
           INSERT INTO vehicle_seizures (
-            id, incident_reference_number, plate_or_mot_number, offence_type,
-            vehicle_type, vehicle_make, vehicle_color, driver_name,
+            id, incident_reference_number, plate_number, mot_number, plate_or_mot_number,
+            offence_type, vehicle_type, vehicle_make, vehicle_color, driver_name,
             driver_license_number, driver_photo, date_arrested, fine_amount,
             department, status, officer_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'impounded', ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'impounded', ?)
         `,
         args: [
           id,
           incident_reference_number || null,
-          plate_or_mot_number.trim().toUpperCase(),
+          cleanPlate || null,
+          cleanMot || null,
+          combinedPlateOrMot,
           offence_type || null,
           vehicle_type || null,
           vehicle_make || null,
@@ -175,7 +212,7 @@ export const impoundController = {
         `,
         args: [
           incident_reference_number || '',
-          plate_or_mot_number.trim().toUpperCase().replace(/-/g, ''),
+          (cleanPlate || combinedPlateOrMot).replace(/-/g, ''),
         ],
       });
 
@@ -203,6 +240,8 @@ export const impoundController = {
       const {
         seizure_id,
         incident_reference_number,
+        plate_number,
+        mot_number,
         plate_or_mot_number,
         offence_type,
         vehicle_type,
@@ -213,34 +252,47 @@ export const impoundController = {
         released_to,
         officer_name,
         department,
+        amount_cited,
         citation_status = 'Paid / Cleared',
         receipt_photo,
         driver_photo,
       } = req.body;
 
-      if (!plate_or_mot_number || !released_date || !released_to || !officer_name) {
+      const cleanPlate = (plate_number || '').trim().toUpperCase();
+      const cleanMot = (mot_number || '').trim().toUpperCase();
+      const combinedPlateOrMot =
+        (plate_or_mot_number || '').trim().toUpperCase() ||
+        [cleanPlate, cleanMot].filter(Boolean).join(' / ');
+
+      if (!combinedPlateOrMot || !released_date || !released_to || !officer_name) {
         return sendError(
           res,
           400,
-          'Plate/MOT number, released date, released to, and officer name are required.'
+          'Plate or MOT number, released date, released to, and officer name are required.'
         );
+      }
+
+      if (isFutureDate(date_arrested) || isFutureDate(released_date)) {
+        return sendError(res, 400, 'Arrest date and released date cannot be in the future.');
       }
 
       const id = `rel-${crypto.randomUUID()}`;
       await turso.execute({
         sql: `
           INSERT INTO vehicle_releases (
-            id, seizure_id, incident_reference_number, plate_or_mot_number,
+            id, seizure_id, incident_reference_number, plate_number, mot_number, plate_or_mot_number,
             offence_type, vehicle_type, vehicle_make, vehicle_color,
             date_arrested, released_date, released_to, officer_name,
-            department, citation_status, receipt_photo, driver_photo, officer_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            department, amount_cited, citation_status, receipt_photo, driver_photo, officer_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         args: [
           id,
           seizure_id || null,
           incident_reference_number || null,
-          plate_or_mot_number.trim().toUpperCase(),
+          cleanPlate || null,
+          cleanMot || null,
+          combinedPlateOrMot,
           offence_type || null,
           vehicle_type || null,
           vehicle_make || null,
@@ -250,6 +302,7 @@ export const impoundController = {
           released_to.trim(),
           officer_name.trim(),
           department || null,
+          Number(amount_cited) || 0,
           citation_status,
           receipt_photo || null,
           driver_photo || null,
@@ -269,7 +322,7 @@ export const impoundController = {
         args: [
           nextIncidentStatus,
           incident_reference_number || '',
-          plate_or_mot_number.trim().toUpperCase().replace(/-/g, ''),
+          (cleanPlate || combinedPlateOrMot).replace(/-/g, ''),
         ],
       });
 
