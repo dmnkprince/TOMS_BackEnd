@@ -24,6 +24,10 @@ export const registerIncidentSchema = z
     driver_license_number: z.string().optional().nullable(),
     driver_name: z.string().optional().nullable(),
     driverName: z.string().optional().nullable(),
+    distinguishing_features: z.string().optional().nullable(),
+    distinguishingFeatures: z.string().optional().nullable(),
+    vehicle_nickname: z.string().optional().nullable(),
+    vehicleNickname: z.string().optional().nullable(),
     time: z.string().optional().nullable(),
     
     location_id: z.string().optional().nullable(),

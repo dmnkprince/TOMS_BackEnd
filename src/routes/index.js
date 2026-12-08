@@ -7,6 +7,7 @@ import correctionRoutes from './correctionRoutes.js';
 import locationRoutes from './locationRoutes.js';
 import reportRoutes from './reportRoutes.js';
 import pushRoutes from './pushRoutes.js';
+import impoundRoutes from './impoundRoutes.js';
 import { turso } from '../config/db.js';
 
 const router = Router();
@@ -38,5 +39,6 @@ router.use('/corrections', correctionRoutes);
 router.use('/locations', locationRoutes);
 router.use('/reports', reportRoutes);
 router.use('/push', pushRoutes);
+router.use('/impounds', impoundRoutes);
 
 export default router;

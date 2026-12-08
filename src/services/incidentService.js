@@ -45,7 +45,11 @@ export const incidentService = {
     const vModel = (incidentData.vehicleModel || vehicle_model || 'Standard').trim();
     const vColor = (incidentData.vehicleColor || vehicle_color || 'Standard').trim();
 
-    const referenceNumber = generateReferenceNumber();
+    const referenceNumber = generateReferenceNumber({
+      plateNumber: plate,
+      bodyNumber: body_number,
+      date: incDate,
+    });
     const incidentId = crypto.randomUUID();
     const dateValue = incDate;
 
@@ -207,13 +211,13 @@ export const incidentService = {
     }
 
     if (plate_number) {
-      conditions.push('i.plate_number LIKE ?');
-      args.push(`%${plate_number.trim().toUpperCase()}%`);
+      conditions.push("REPLACE(UPPER(i.plate_number), '-', '') LIKE ?");
+      args.push(`%${plate_number.trim().toUpperCase().replace(/-/g, '')}%`);
     }
 
     if (body_number) {
-      conditions.push('i.body_number LIKE ?');
-      args.push(`%${body_number.trim()}%`);
+      conditions.push("REPLACE(UPPER(i.body_number), '-', '') LIKE ?");
+      args.push(`%${body_number.trim().toUpperCase().replace(/-/g, '')}%`);
     }
 
     if (vehicle_type) {

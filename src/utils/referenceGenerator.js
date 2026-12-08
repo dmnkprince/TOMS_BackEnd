@@ -2,14 +2,19 @@ import crypto from 'crypto';
 
 /**
  * Generates a unique incident reference number.
- * Format: TOMS-YYYYMMDD-XXXX (e.g. TOMS-20261112-9A4B)
+ * Format: REF-<PlateOrMOT>-<YYYYMMDDHHmm> (e.g. REF-ABC123XY-202612030024)
  */
-export const generateReferenceNumber = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+export const generateReferenceNumber = ({ plateNumber, bodyNumber, date } = {}) => {
+  const now = date ? new Date(date) : new Date();
+  const d = isNaN(now.getTime()) ? new Date() : now;
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hours = String(d.getHours()).padStart(2, '0');
+  const mins = String(d.getMinutes()).padStart(2, '0');
 
-  return `TOMS-${year}${month}${day}-${randomSuffix}`;
+  const rawId = (plateNumber || bodyNumber || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const identifier = rawId || crypto.randomBytes(3).toString('hex').toUpperCase();
+
+  return `REF-${identifier}-${year}${month}${day}${hours}${mins}`;
 };
