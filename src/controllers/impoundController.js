@@ -41,6 +41,7 @@ async function ensureImpoundTables() {
       released_to TEXT NOT NULL,
       officer_name TEXT NOT NULL,
       department TEXT,
+      citation_status TEXT DEFAULT 'Paid / Cleared',
       receipt_photo TEXT,
       driver_photo TEXT,
       officer_id TEXT,
@@ -157,6 +158,18 @@ export const impoundController = {
         ],
       });
 
+      await turso.execute({
+        sql: `
+          UPDATE incidents
+          SET status = 'cited'
+          WHERE reference_number = ? OR REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?
+        `,
+        args: [
+          incident_reference_number || '',
+          plate_or_mot_number.trim().toUpperCase().replace(/-/g, ''),
+        ],
+      });
+
       return sendResponse(res, 201, 'Vehicle seizure recorded successfully.', { id });
     } catch (err) {
       next(err);
@@ -191,6 +204,7 @@ export const impoundController = {
         released_to,
         officer_name,
         department,
+        citation_status = 'Paid / Cleared',
         receipt_photo,
         driver_photo,
       } = req.body;
@@ -210,8 +224,8 @@ export const impoundController = {
             id, seizure_id, incident_reference_number, plate_or_mot_number,
             offence_type, vehicle_type, vehicle_make, vehicle_color,
             date_arrested, released_date, released_to, officer_name,
-            department, receipt_photo, driver_photo, officer_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            department, citation_status, receipt_photo, driver_photo, officer_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         args: [
           id,
@@ -227,9 +241,26 @@ export const impoundController = {
           released_to.trim(),
           officer_name.trim(),
           department || null,
+          citation_status,
           receipt_photo || null,
           driver_photo || null,
           req.user?.id || null,
+        ],
+      });
+
+      const nextIncidentStatus =
+        String(citation_status).toLowerCase().includes('paid') ? 'paid' : 'cited';
+
+      await turso.execute({
+        sql: `
+          UPDATE incidents
+          SET status = ?
+          WHERE reference_number = ? OR REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?
+        `,
+        args: [
+          nextIncidentStatus,
+          incident_reference_number || '',
+          plate_or_mot_number.trim().toUpperCase().replace(/-/g, ''),
         ],
       });
 
