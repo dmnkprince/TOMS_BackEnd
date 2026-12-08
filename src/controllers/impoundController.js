@@ -55,10 +55,18 @@ export const impoundController = {
   async lookupVehicle(req, res, next) {
     try {
       await ensureImpoundTables();
-      const rawQuery = (req.query.query || '').trim().toUpperCase().replace(/-/g, '');
+      const rawInput = (req.query.query || '').trim().toUpperCase();
+      const rawQuery = rawInput.replace(/[^A-Z0-9]/g, '');
       if (!rawQuery) {
         return sendResponse(res, 200, 'No query provided', { incident: null, seizure: null });
       }
+
+      // Extract middle ID if query is formatted like REF-<ID>-<DATETIME>
+      const refParts = rawInput.split('-').filter(Boolean);
+      const extractedId =
+        refParts.length >= 3 && refParts[0] === 'REF'
+          ? refParts.slice(1, -1).join('').replace(/[^A-Z0-9]/g, '')
+          : rawQuery;
 
       const incidentRes = await turso.execute({
         sql: `
@@ -75,24 +83,25 @@ export const impoundController = {
           LEFT JOIN incident_offences io ON i.id = io.incident_id
           LEFT JOIN offence_types ot ON io.offence_type_id = ot.id
           WHERE REPLACE(UPPER(COALESCE(i.reference_number, '')), '-', '') = ?
-             OR REPLACE(UPPER(COALESCE(i.plate_number, '')), '-', '') = ?
-             OR REPLACE(UPPER(COALESCE(i.body_number, '')), '-', '') = ?
+             OR REPLACE(UPPER(COALESCE(i.plate_number, '')), '-', '') IN (?, ?)
+             OR REPLACE(UPPER(COALESCE(i.body_number, '')), '-', '') IN (?, ?)
           GROUP BY i.id
           ORDER BY i.created_at DESC
           LIMIT 1
         `,
-        args: [rawQuery, rawQuery, rawQuery],
+        args: [rawQuery, rawQuery, extractedId, rawQuery, extractedId],
       });
 
       const seizureRes = await turso.execute({
         sql: `
           SELECT *
           FROM vehicle_seizures
-          WHERE REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') = ?
+          WHERE REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') IN (?, ?)
+             OR REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?
           ORDER BY created_at DESC
           LIMIT 1
         `,
-        args: [rawQuery],
+        args: [rawQuery, extractedId, rawQuery],
       });
 
       return sendResponse(res, 200, 'Lookup complete', {

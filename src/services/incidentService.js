@@ -45,11 +45,13 @@ export const incidentService = {
     const vModel = (incidentData.vehicleModel || vehicle_model || 'Standard').trim();
     const vColor = (incidentData.vehicleColor || vehicle_color || 'Standard').trim();
 
-    const referenceNumber = generateReferenceNumber({
-      plateNumber: plate,
-      bodyNumber: body_number,
-      date: incDate,
-    });
+    const referenceNumber =
+      (incidentData.reference_number || '').trim() ||
+      generateReferenceNumber({
+        plateNumber: plate,
+        bodyNumber: body_number,
+        date: incDate,
+      });
     const incidentId = crypto.randomUUID();
     const dateValue = incDate;
 
