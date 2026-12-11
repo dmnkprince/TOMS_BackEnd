@@ -104,13 +104,14 @@ export const impoundController = {
           LEFT JOIN incident_offences io ON i.id = io.incident_id
           LEFT JOIN offence_types ot ON io.offence_type_id = ot.id
           WHERE REPLACE(UPPER(COALESCE(i.reference_number, '')), '-', '') = ?
+             OR REPLACE(UPPER(COALESCE(i.id, '')), '-', '') = ?
              OR REPLACE(UPPER(COALESCE(i.plate_number, '')), '-', '') IN (?, ?)
              OR REPLACE(UPPER(COALESCE(i.body_number, '')), '-', '') IN (?, ?)
           GROUP BY i.id
           ORDER BY i.created_at DESC
           LIMIT 1
         `,
-        args: [rawQuery, rawQuery, extractedId, rawQuery, extractedId],
+        args: [rawQuery, rawQuery, rawQuery, extractedId, rawQuery, extractedId],
       });
 
       const seizureRes = await turso.execute({
