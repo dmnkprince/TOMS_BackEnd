@@ -99,6 +99,7 @@ export const impoundController = {
             i.vehicle_make,
             i.vehicle_color,
             i.incident_date,
+            i.status,
             GROUP_CONCAT(ot.title, ', ') AS offence_titles
           FROM incidents i
           LEFT JOIN incident_offences io ON i.id = io.incident_id
@@ -109,7 +110,7 @@ export const impoundController = {
              OR REPLACE(UPPER(COALESCE(i.body_number, '')), '-', '') IN (?, ?)
           GROUP BY i.id
           ORDER BY i.created_at DESC
-          LIMIT 1
+          LIMIT 10
         `,
         args: [rawQuery, rawQuery, rawQuery, extractedId, rawQuery, extractedId],
       });
@@ -126,14 +127,16 @@ export const impoundController = {
               OR REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?
             )
           ORDER BY created_at DESC
-          LIMIT 1
+          LIMIT 10
         `,
         args: [rawQuery, extractedId, rawQuery, extractedId, rawQuery, extractedId, rawQuery],
       });
 
       return sendResponse(res, 200, 'Lookup complete', {
         incident: incidentRes.rows[0] || null,
+        incidents: incidentRes.rows,
         seizure: seizureRes.rows[0] || null,
+        seizures: seizureRes.rows,
       });
     } catch (err) {
       next(err);
@@ -183,7 +186,8 @@ export const impoundController = {
         return sendError(res, 400, 'Fine amount cannot be negative.');
       }
 
-      // Prevent duplicate active seizures for the same vehicle/incident
+      // Prevent duplicate active seizures: check by incident_reference_number when provided,
+      // otherwise fall back to plate_number / mot_number
       const cleanRef = (incident_reference_number || '').trim().toUpperCase().replace(/-/g, '');
       const cleanPlateNorm = cleanPlate.replace(/-/g, '');
       const cleanMotNorm = cleanMot.replace(/-/g, '');
@@ -192,14 +196,15 @@ export const impoundController = {
       if (cleanRef) {
         dupChecks.push("REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?");
         dupArgs.push(cleanRef);
-      }
-      if (cleanPlateNorm) {
-        dupChecks.push("REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?");
-        dupArgs.push(cleanPlateNorm);
-      }
-      if (cleanMotNorm) {
-        dupChecks.push("REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') = ?");
-        dupArgs.push(cleanMotNorm);
+      } else {
+        if (cleanPlateNorm) {
+          dupChecks.push("REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?");
+          dupArgs.push(cleanPlateNorm);
+        }
+        if (cleanMotNorm) {
+          dupChecks.push("REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') = ?");
+          dupArgs.push(cleanMotNorm);
+        }
       }
       if (dupChecks.length > 0) {
         const existingSeizure = await turso.execute({
