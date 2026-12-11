@@ -323,21 +323,6 @@ export const impoundController = {
       }
 
       let resolvedSeizureId = seizure_id || null;
-      const nextIncidentStatus =
-        String(citation_status).toLowerCase().includes('paid') ? 'paid' : 'cited';
-
-      if (incident_reference_number) {
-        await turso.execute({
-          sql: `UPDATE incidents SET status = ? WHERE reference_number = ?`,
-          args: [nextIncidentStatus, incident_reference_number],
-        });
-      } else if (cleanPlate) {
-        await turso.execute({
-          sql: `UPDATE incidents SET status = ? WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?`,
-          args: [nextIncidentStatus, cleanPlate.replace(/-/g, '')],
-        });
-      }
-
       if (resolvedSeizureId) {
         const seizureCheck = await turso.execute({
           sql: 'SELECT id, status FROM vehicle_seizures WHERE id = ? LIMIT 1',
