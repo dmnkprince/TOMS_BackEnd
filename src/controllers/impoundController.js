@@ -68,7 +68,7 @@ async function ensureImpoundTables() {
 
 function isFutureDate(dateStr) {
   if (!dateStr) return false;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = new Date().toLocaleDateString('en-CA');
   return String(dateStr).slice(0, 10) > todayStr;
 }
 
@@ -117,10 +117,13 @@ export const impoundController = {
         sql: `
           SELECT *
           FROM vehicle_seizures
-          WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') IN (?, ?)
-             OR REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') IN (?, ?)
-             OR REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') IN (?, ?)
-             OR REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?
+          WHERE status = 'impounded'
+            AND (
+              REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') IN (?, ?)
+              OR REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') IN (?, ?)
+              OR REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') IN (?, ?)
+              OR REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?
+            )
           ORDER BY created_at DESC
           LIMIT 1
         `,
@@ -174,6 +177,39 @@ export const impoundController = {
         return sendError(res, 400, 'Date arrested cannot be in the future.');
       }
 
+      const parsedFine = Number(fine_amount) || 0;
+      if (parsedFine < 0) {
+        return sendError(res, 400, 'Fine amount cannot be negative.');
+      }
+
+      // Prevent duplicate active seizures for the same vehicle/incident
+      const cleanRef = (incident_reference_number || '').trim().toUpperCase().replace(/-/g, '');
+      const cleanPlateNorm = cleanPlate.replace(/-/g, '');
+      const cleanMotNorm = cleanMot.replace(/-/g, '');
+      const dupChecks = [];
+      const dupArgs = [];
+      if (cleanRef) {
+        dupChecks.push("REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?");
+        dupArgs.push(cleanRef);
+      }
+      if (cleanPlateNorm) {
+        dupChecks.push("REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?");
+        dupArgs.push(cleanPlateNorm);
+      }
+      if (cleanMotNorm) {
+        dupChecks.push("REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') = ?");
+        dupArgs.push(cleanMotNorm);
+      }
+      if (dupChecks.length > 0) {
+        const existingSeizure = await turso.execute({
+          sql: `SELECT id FROM vehicle_seizures WHERE status = 'impounded' AND (${dupChecks.join(' OR ')}) LIMIT 1`,
+          args: dupArgs,
+        });
+        if (existingSeizure.rows.length > 0) {
+          return sendError(res, 409, 'This vehicle already has an active impound/seizure record.');
+        }
+      }
+
       const id = `sz-${crypto.randomUUID()}`;
       await turso.execute({
         sql: `
@@ -204,17 +240,17 @@ export const impoundController = {
         ],
       });
 
-      await turso.execute({
-        sql: `
-          UPDATE incidents
-          SET status = 'cited'
-          WHERE reference_number = ? OR REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?
-        `,
-        args: [
-          incident_reference_number || '',
-          (cleanPlate || combinedPlateOrMot).replace(/-/g, ''),
-        ],
-      });
+      if (incident_reference_number) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = 'cited' WHERE reference_number = ?`,
+          args: [incident_reference_number],
+        });
+      } else if (cleanPlate) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = 'cited' WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?`,
+          args: [cleanPlate.replace(/-/g, '')],
+        });
+      }
 
       return sendResponse(res, 201, 'Vehicle seizure recorded successfully.', { id });
     } catch (err) {
@@ -276,6 +312,57 @@ export const impoundController = {
         return sendError(res, 400, 'Arrest date and released date cannot be in the future.');
       }
 
+      if (date_arrested && String(released_date).slice(0, 10) < String(date_arrested).slice(0, 10)) {
+        return sendError(res, 400, 'Released date cannot be earlier than the arrest date.');
+      }
+
+      const parsedAmount = Number(amount_cited) || 0;
+      if (parsedAmount < 0) {
+        return sendError(res, 400, 'Amount cited cannot be negative.');
+      }
+
+      let resolvedSeizureId = seizure_id || null;
+      if (resolvedSeizureId) {
+        const seizureCheck = await turso.execute({
+          sql: 'SELECT id, status FROM vehicle_seizures WHERE id = ? LIMIT 1',
+          args: [resolvedSeizureId],
+        });
+        if (seizureCheck.rows.length === 0) {
+          return sendError(res, 404, 'Referenced seizure record not found.');
+        }
+        if (seizureCheck.rows[0].status === 'released') {
+          return sendError(res, 409, 'This vehicle seizure has already been released.');
+        }
+      } else {
+        // Auto-link to an active impounded seizure if one exists
+        const cleanRef = (incident_reference_number || '').trim().toUpperCase().replace(/-/g, '');
+        const cleanPlateNorm = cleanPlate.replace(/-/g, '');
+        const cleanMotNorm = cleanMot.replace(/-/g, '');
+        const matchChecks = [];
+        const matchArgs = [];
+        if (cleanRef) {
+          matchChecks.push("REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?");
+          matchArgs.push(cleanRef);
+        }
+        if (cleanPlateNorm) {
+          matchChecks.push("REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?");
+          matchArgs.push(cleanPlateNorm);
+        }
+        if (cleanMotNorm) {
+          matchChecks.push("REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') = ?");
+          matchArgs.push(cleanMotNorm);
+        }
+        if (matchChecks.length > 0) {
+          const activeSeizure = await turso.execute({
+            sql: `SELECT id FROM vehicle_seizures WHERE status = 'impounded' AND (${matchChecks.join(' OR ')}) ORDER BY created_at DESC LIMIT 1`,
+            args: matchArgs,
+          });
+          if (activeSeizure.rows.length > 0) {
+            resolvedSeizureId = activeSeizure.rows[0].id;
+          }
+        }
+      }
+
       const id = `rel-${crypto.randomUUID()}`;
       await turso.execute({
         sql: `
@@ -288,7 +375,7 @@ export const impoundController = {
         `,
         args: [
           id,
-          seizure_id || null,
+          resolvedSeizureId,
           incident_reference_number || null,
           cleanPlate || null,
           cleanMot || null,
@@ -313,23 +400,22 @@ export const impoundController = {
       const nextIncidentStatus =
         String(citation_status).toLowerCase().includes('paid') ? 'paid' : 'cited';
 
-      await turso.execute({
-        sql: `
-          UPDATE incidents
-          SET status = ?
-          WHERE reference_number = ? OR REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?
-        `,
-        args: [
-          nextIncidentStatus,
-          incident_reference_number || '',
-          (cleanPlate || combinedPlateOrMot).replace(/-/g, ''),
-        ],
-      });
+      if (incident_reference_number) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = ? WHERE reference_number = ?`,
+          args: [nextIncidentStatus, incident_reference_number],
+        });
+      } else if (cleanPlate) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = ? WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?`,
+          args: [nextIncidentStatus, cleanPlate.replace(/-/g, '')],
+        });
+      }
 
-      if (seizure_id) {
+      if (resolvedSeizureId) {
         await turso.execute({
           sql: "UPDATE vehicle_seizures SET status = 'released' WHERE id = ?",
-          args: [seizure_id],
+          args: [resolvedSeizureId],
         });
       }
 
