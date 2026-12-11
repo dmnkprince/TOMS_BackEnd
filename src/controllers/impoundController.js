@@ -241,6 +241,18 @@ export const impoundController = {
         ],
       });
 
+      if (incident_reference_number) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = 'cited' WHERE reference_number = ?`,
+          args: [incident_reference_number],
+        });
+      } else if (cleanPlate) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = 'cited' WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?`,
+          args: [cleanPlate.replace(/-/g, '')],
+        });
+      }
+
       return sendResponse(res, 201, 'Vehicle seizure recorded successfully.', { id });
     } catch (err) {
       next(err);
@@ -311,6 +323,21 @@ export const impoundController = {
       }
 
       let resolvedSeizureId = seizure_id || null;
+      const nextIncidentStatus =
+        String(citation_status).toLowerCase().includes('paid') ? 'paid' : 'cited';
+
+      if (incident_reference_number) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = ? WHERE reference_number = ?`,
+          args: [nextIncidentStatus, incident_reference_number],
+        });
+      } else if (cleanPlate) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = ? WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?`,
+          args: [nextIncidentStatus, cleanPlate.replace(/-/g, '')],
+        });
+      }
+
       if (resolvedSeizureId) {
         const seizureCheck = await turso.execute({
           sql: 'SELECT id, status FROM vehicle_seizures WHERE id = ? LIMIT 1',
@@ -385,6 +412,21 @@ export const impoundController = {
           req.user?.id || null,
         ],
       });
+
+      const nextIncidentStatus =
+        String(citation_status).toLowerCase().includes('paid') ? 'paid' : 'cited';
+
+      if (incident_reference_number) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = ? WHERE reference_number = ?`,
+          args: [nextIncidentStatus, incident_reference_number],
+        });
+      } else if (cleanPlate) {
+        await turso.execute({
+          sql: `UPDATE incidents SET status = ? WHERE REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') = ?`,
+          args: [nextIncidentStatus, cleanPlate.replace(/-/g, '')],
+        });
+      }
 
       if (resolvedSeizureId) {
         await turso.execute({
