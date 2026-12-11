@@ -77,9 +77,15 @@ export const impoundController = {
     try {
       await ensureImpoundTables();
       const rawInput = (req.query.query || '').trim().toUpperCase();
+      const mode = String(req.query.mode || 'reference').trim().toLowerCase();
       const rawQuery = rawInput.replace(/[^A-Z0-9]/g, '');
       if (!rawQuery) {
-        return sendResponse(res, 200, 'No query provided', { incident: null, seizure: null });
+        return sendResponse(res, 200, 'No query provided', {
+          incident: null,
+          incidents: [],
+          seizure: null,
+          seizures: [],
+        });
       }
 
       // Extract middle ID if query is formatted like REF-<ID>-<DATETIME>
@@ -88,6 +94,24 @@ export const impoundController = {
         refParts.length >= 3 && refParts[0] === 'REF'
           ? refParts.slice(1, -1).join('').replace(/[^A-Z0-9]/g, '')
           : rawQuery;
+
+      const isPartialMode = (mode === 'plate' || mode === 'mot') && rawQuery.length >= 2;
+      const likePattern = `%${rawQuery}%`;
+
+      const incidentWhere =
+        mode === 'plate' && isPartialMode
+          ? "REPLACE(UPPER(COALESCE(i.plate_number, '')), '-', '') LIKE ?"
+          : mode === 'mot' && isPartialMode
+          ? "REPLACE(UPPER(COALESCE(i.body_number, '')), '-', '') LIKE ?"
+          : `REPLACE(UPPER(COALESCE(i.reference_number, '')), '-', '') = ?
+             OR REPLACE(UPPER(COALESCE(i.id, '')), '-', '') = ?
+             OR REPLACE(UPPER(COALESCE(i.plate_number, '')), '-', '') IN (?, ?)
+             OR REPLACE(UPPER(COALESCE(i.body_number, '')), '-', '') IN (?, ?)`;
+
+      const incidentArgs =
+        (mode === 'plate' || mode === 'mot') && isPartialMode
+          ? [likePattern]
+          : [rawQuery, rawQuery, rawQuery, extractedId, rawQuery, extractedId];
 
       const incidentRes = await turso.execute({
         sql: `
@@ -104,32 +128,47 @@ export const impoundController = {
           FROM incidents i
           LEFT JOIN incident_offences io ON i.id = io.incident_id
           LEFT JOIN offence_types ot ON io.offence_type_id = ot.id
-          WHERE REPLACE(UPPER(COALESCE(i.reference_number, '')), '-', '') = ?
-             OR REPLACE(UPPER(COALESCE(i.id, '')), '-', '') = ?
-             OR REPLACE(UPPER(COALESCE(i.plate_number, '')), '-', '') IN (?, ?)
-             OR REPLACE(UPPER(COALESCE(i.body_number, '')), '-', '') IN (?, ?)
+          WHERE ${incidentWhere}
           GROUP BY i.id
           ORDER BY i.created_at DESC
           LIMIT 10
         `,
-        args: [rawQuery, rawQuery, rawQuery, extractedId, rawQuery, extractedId],
+        args: incidentArgs,
       });
+
+      const seizureWhere =
+        mode === 'plate' && isPartialMode
+          ? `(
+              REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') LIKE ?
+              OR REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') LIKE ?
+            )`
+          : mode === 'mot' && isPartialMode
+          ? `(
+              REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') LIKE ?
+              OR REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') LIKE ?
+            )`
+          : `(
+              REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') IN (?, ?)
+              OR REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') IN (?, ?)
+              OR REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') IN (?, ?)
+              OR REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?
+            )`;
+
+      const seizureArgs =
+        (mode === 'plate' || mode === 'mot') && isPartialMode
+          ? [likePattern, likePattern]
+          : [rawQuery, extractedId, rawQuery, extractedId, rawQuery, extractedId, rawQuery];
 
       const seizureRes = await turso.execute({
         sql: `
           SELECT *
           FROM vehicle_seizures
           WHERE status = 'impounded'
-            AND (
-              REPLACE(UPPER(COALESCE(plate_number, '')), '-', '') IN (?, ?)
-              OR REPLACE(UPPER(COALESCE(mot_number, '')), '-', '') IN (?, ?)
-              OR REPLACE(UPPER(COALESCE(plate_or_mot_number, '')), '-', '') IN (?, ?)
-              OR REPLACE(UPPER(COALESCE(incident_reference_number, '')), '-', '') = ?
-            )
+            AND ${seizureWhere}
           ORDER BY created_at DESC
           LIMIT 10
         `,
-        args: [rawQuery, extractedId, rawQuery, extractedId, rawQuery, extractedId, rawQuery],
+        args: seizureArgs,
       });
 
       return sendResponse(res, 200, 'Lookup complete', {
