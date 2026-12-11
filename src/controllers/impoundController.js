@@ -211,7 +211,7 @@ export const impoundController = {
         }
       }
 
-      const id = `sz-${crypto.randomUUID()}`;
+      const id = `SZ-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
       await turso.execute({
         sql: `
           INSERT INTO vehicle_seizures (
@@ -364,7 +364,7 @@ export const impoundController = {
         }
       }
 
-      const id = `rel-${crypto.randomUUID()}`;
+      const id = `REL-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
       await turso.execute({
         sql: `
           INSERT INTO vehicle_releases (
